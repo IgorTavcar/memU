@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>memU wiki — memory lifecycle</title>
+  <link rel="stylesheet" href="wiki.css">
+</head>
+<body>
+  <header class="top">
+    <a class="mark" href="index.html">memU wiki</a>
+    <nav>
+      <a href="index.html">Start</a>
+      <a href="lifecycle.html" aria-current="page">Lifecycle</a>
+      <a href="diamonds.html">Diamonds</a>
+      <a href="store.html">Store</a>
+    </nav>
+  </header>
+  <main>
+    <p class="kicker">Short-term sharp → long-term compressed</p>
+    <h1>The same fact, in six resolutions.</h1>
+    <p class="lede">A session starts as a sharp log. A durable memory is a small page an agent chose to write. memU moves bytes between those forms. It does not invent the sentence that gets kept.</p>
+
+    <p>The migration is feasible because each stage has a concrete artifact in the tree. Only one stage is a judgment. The others are cuts, bookmarks, indexes, and a trip back into the next prompt.</p>
+
+    <ol class="rail">
+      <li>
+        <span class="tag sharp">Sharp</span>
+        <div>
+          <h3>1. Host session log</h3>
+          <p>The live transcript: messages, tool calls, sometimes thinking traces and images. Each host stores it in its own place. memU reads it through a <code>TranscriptSource</code> and does not own the file.</p>
+        </div>
+      </li>
+      <li>
+        <span class="tag sharp">Bookmark</span>
+        <div>
+          <h3>2. Session cursor</h3>
+          <p>A manifest remembers how far a previous run got: line count, timestamp, and, when the host rewrites, a generation. Prepare <em>stages</em> a new cursor. Commit <em>promotes</em> it, and only for sessions that run actually covered.</p>
+        </div>
+      </li>
+      <li>
+        <span class="tag mid">Cut</span>
+        <div>
+          <h3>3. Dehydrated window</h3>
+          <p>New turns are sliced into a numbered pair: <code>N.jsonl</code> for memory (prose) and <code>N_full.jsonl</code> for skills (prose plus bounded tools). Huge sessions split on a compaction boundary first, then on a user turn.</p>
+        </div>
+      </li>
+      <li>
+        <span class="tag mid">Prologue</span>
+        <div>
+          <h3>4. Prior context</h3>
+          <p>A window may open with a read-only prologue: the host’s latest compaction summary, plus a few earlier messages, capped at 3072 bytes. It exists so pronouns resolve. The job forbids mining memories or skills from it.</p>
+        </div>
+      </li>
+      <li>
+        <span class="tag long">Kept</span>
+        <div>
+          <h3>5. Agent markdown</h3>
+          <p>The agent writes <code>memory/*.md</code> or <code>skill/*.md</code> inside an isolated run directory, or it writes nothing. This is the compression step: selection, one fact per line, or a skill procedure. Patch stays under about 1500 characters; a second topic becomes a sibling file.</p>
+        </div>
+      </li>
+      <li>
+        <span class="tag long">Filed</span>
+        <div>
+          <h3>6. Store, then the next turn</h3>
+          <p>Commit embeds what changed and writes resources, recall files, and segments. A later retrieve embeds the question, ranks segments, rolls them up to their files, and returns at most five hits for the host to place in context.</p>
+        </div>
+      </li>
+    </ol>
+
+    <h2>What each cut throws away</h2>
+    <table>
+      <thead>
+        <tr><th>Stage</th><th>Kept</th><th>Dropped or bounded</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Memory transcript</td>
+          <td>Conversational prose</td>
+          <td>Thinking traces, tool-call blocks, binary media, host transport tags such as <code>task-notification</code></td>
+        </tr>
+        <tr>
+          <td>Skill transcript</td>
+          <td>Prose plus tool calls and results</td>
+          <td>Thinking traces and inline binary. Tool text over 1600 characters keeps a head of 800 and a tail of 600, because errors sit at the end. Paths and commands are anchor fields and survive longer.</td>
+        </tr>
+        <tr>
+          <td>Window</td>
+          <td>Whole turns inside a byte budget</td>
+          <td>Memory windows target 32 KiB. Skill windows target 45 KiB. A session that does not fit is marked <code>partial</code> and continues next run.</td>
+        </tr>
+        <tr>
+          <td>Small sessions</td>
+          <td>Up to six neighbors in one file</td>
+          <td>Packed only when each one is small (about 16 KiB of memory text, 20 KiB of skill text). A <code>session_start</code> marker keeps them separate. A prepare emits at most 10 of these groups.</td>
+        </tr>
+        <tr>
+          <td>Memory page</td>
+          <td>Concrete lines: who, what, which side, which scope</td>
+          <td>Blank lines and markdown headings. Headings are <code>#</code> through <code>######</code> followed by a space, a tab, or the end of the line. <code>#123</code> stays text.</td>
+        </tr>
+        <tr>
+          <td>Skill page</td>
+          <td>The procedure in the file body</td>
+          <td>Search uses a single segment, <code>name</code> plus <code>description</code>. The body is stored and shown, and it is not sliced into lines.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2>Two tracks from one log</h2>
+    <p>Memory and skill are different treatments of the same session, prepared together and committed together.</p>
+    <ul>
+      <li><strong>Memory</strong> asks “what stable fact about this user showed up?” A lookup, a syntax check, or a routine run with no stance and no correction is a no-op, even when the topic is already in the notebook.</li>
+      <li><strong>Skill</strong> asks “what repeatable workflow did the agent just exercise?” Following an existing skill to the letter is a no-op. A new branch inside a known task patches that skill. A new task family creates one.</li>
+      <li><strong>Resources</strong> are a third, thinner record. The skill job appends paths the assistant created or edited. A later job describes those paths. Commit stores each path with that caption, on the <code>workspace</code> track, so a question can find a file the agent touched.</li>
+    </ul>
+    <p>The same shape serves hosts and the developer command <code>memu memorize</code>. Both materialize a transcript, mirror existing pages, write the same job templates, and finish in <code>commit_results</code>.</p>
+
+    <h2>Long-term stays specific</h2>
+    <p>The memory job sets a size on purpose: aim for roughly 300–1200 characters, split rather than pass about 1500, and write each fact as one physical line that still makes sense alone. A long conversation with two topics becomes two sibling files that share a <code>domain-topic</code> prefix (<code>proj-…</code>, <code>ops-…</code>, <code>profile-…</code>), so they sort together and still retrieve apart.</p>
+    <p>That is the compression policy. Volume goes down because most turns are refused. Precision stays up because a kept line names the subject, the claim, and the scope (“applies only to X”). A flattened “we discussed A and B” is what the template tells the agent not to write.</p>
+    <div class="aside">
+      <p>Host compaction is a different compressor. The host may replace an old stretch of chat with a summary. memU treats that summary as a <strong>boundary and a prologue</strong>. Windows split there so a summary and the turns after it stay coherent. The prologue is labeled <code>prior_context_readonly</code>. Mining it would launder an already-blurred recap into a durable page, so the job forbids that.</p>
+    </div>
+
+    <h2>The bookmark moves last</h2>
+    <p>Prepare writes the candidate cursors to a pending file. If embedding fails, <code>commit_results</code> writes nothing, the pending file is not promoted, and the same turns are eligible again. If commit succeeds, <code>promote_session_changes</code> copies the new cursor only when the manifest still matches the baseline from prepare, or when another successful commit has moved the same generation forward but not past this run. A cursor is never rewound.</p>
+    <p>Edits that land in the run directory while commit is in flight are detected by content hash and left unmarked, so the next commit still sees them.</p>
+    <p>Large windows are committed on their own. Smaller outputs may share a worker batch, up to about 50 KiB and four outputs. A streaming run refuses a manual commit of the whole workspace; prepare is how the remaining turns are retried.</p>
+
+    <h2>Coming back</h2>
+    <p>Retrieve is the reverse migration, and it is small on purpose. The question is embedded once. Segment vectors are ranked by cosine. Each file’s score is the best score among its hit segments. Resource captions are ranked on their own, and only rows tagged <code>workspace</code>. The host then shapes that into at most five hits: the matched line, the file’s description and track, and a path to the mirrored markdown when one was written. The wrapper text tells the agent these are reference data.</p>
+    <p>A short question and a long question can use different minimum scores. The score filter is a cutoff. An empty result is a successful retrieve.</p>
+
+    <h2>Forgetting</h2>
+    <p>An empty or whitespace memory body is how a page leaves recall. Commit keeps the file row, deletes the segments whose lines disappeared, and the mirror writer removes <code>~/.memu/memory/&lt;name&gt;.md</code>. List can still see the name. Similarity search cannot hit it. A blank description on an existing file does not wipe the old description or its file-level vector. Skills do not use this clearing rule: a skill with an empty body still has its name-and-description segment.</p>
+
+    <h2>What this picture leaves out</h2>
+    <ul>
+      <li>There is no automatic summarizer inside <code>MemoryService</code>. A no-op leaves the sharp log unmigrated, and the cursor still advances once the run commits, because “nothing to keep” was the decision.</li>
+      <li>There is no graph of pages. ADR 0007 once sketched wiki links and a hybrid of cosine plus BM25. The live retrieve path ranks by cosine over segments and over resource captions.</li>
+      <li>Memory and skill share one <code>RecallFile</code> table, distinguished by <code>track</code>. They are independent in the jobs and in the segment shape, and they are not separate databases.</li>
+    </ul>
+
+    <p class="next">
+      <a href="diamonds.html">The implementation diamonds</a>
+      <a class="ghost" href="index.html">Back to the start</a>
+    </p>
+  </main>
+  <footer>
+    Budgets live in <span class="path">hosts/bridging/windowing.py</span> and <span class="path">hosts/bridging/dehydrate.py</span>. The judgment text is <span class="path">hosts/bridging/instructions.py</span>. Promotion is <span class="path">hosts/bridging/transcripts.py</span> and <span class="path">hosts/bridging/pipeline.py</span>.
+  </footer>
+</body>
+</html>

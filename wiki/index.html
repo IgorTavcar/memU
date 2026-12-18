@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>memU wiki — start here</title>
+  <link rel="stylesheet" href="wiki.css">
+</head>
+<body>
+  <header class="top">
+    <a class="mark" href="index.html">memU wiki</a>
+    <nav>
+      <a href="index.html" aria-current="page">Start</a>
+      <a href="lifecycle.html">Lifecycle</a>
+      <a href="diamonds.html">Diamonds</a>
+      <a href="store.html">Store</a>
+    </nav>
+  </header>
+  <main>
+    <p class="kicker">For dummies · then the machinery</p>
+    <h1>A shared notebook the agent writes itself.</h1>
+    <p class="lede">memU keeps notes that outlive one chat. The notes are ordinary markdown. The agent you already use decides what is worth keeping. memU files those notes and hands the right ones back later.</p>
+
+    <h2>The whole idea</h2>
+    <p>A coding agent forgets when the session ends. The transcript is still on disk — long, messy, and full of tool output — but the next session does not open it. memU is the habit of reading that transcript, keeping a few durable pages, and showing those pages the next time a similar question shows up.</p>
+    <p><code>MemoryService</code> never calls a chat model. Its public surface is three methods: list the pages, search them, and save pages the agent has already written. Embeddings are the only model calls, and they exist so a later question can find a page by meaning.</p>
+
+    <div class="cards">
+      <article class="card">
+        <h3>Memory</h3>
+        <p>Stable facts about you and your work: a preference, a correction, a project trap. Each fact is one complete line, with its subject and its limits.</p>
+      </article>
+      <article class="card">
+        <h3>Skill</h3>
+        <p>A reusable way of doing a kind of task, including the branches and the pitfalls. The agent mines this from what it actually did, tools included.</p>
+      </article>
+    </div>
+
+    <h2>A day, in order</h2>
+    <ol>
+      <li>You work in Codex, Claude Code, Cursor, pi, Hermes, OpenClaw, or WorkBuddy. The host writes a session log.</li>
+      <li>A bridging run takes only the <em>new</em> part of that log. It cuts noise, splits huge sessions into windows, and writes a job file that already contains the paths.</li>
+      <li>The agent reads the job. It may do nothing. It may patch a page. It may write a new one. Doing nothing is a successful outcome.</li>
+      <li>Commit reads whatever markdown the agent left behind and stores it. The bookmark in the session log moves only after that save succeeds.</li>
+      <li>On a later turn the host runs retrieve. memU embeds the question, finds the closest lines, and returns a handful of notes as reference data.</li>
+    </ol>
+    <p>Many hosts, one store. A fact learned under Claude Code can be retrieved under Codex, because both talk to the same configured backend — a local SQLite or Postgres file, or memU Cloud.</p>
+
+    <h2>What “compressed” means here</h2>
+    <p>The session log is the sharp copy: every turn the host kept. The memory page is the long-term copy: a few lines someone judged worth keeping. The compression is a choice of what to keep, written so each line can be found on its own. The job text tells the agent to preserve concrete details — numbers, paths, which side of a trade-off you picked — and to refuse vague summaries.</p>
+    <p>That migration is feasible, and the code is already built as that pipeline. The next page walks each representation.</p>
+
+    <h2>How to read the rest</h2>
+    <ol>
+      <li><a href="lifecycle.html">Lifecycle</a> — session log, sharpened window, agent page, stored segments, the next turn.</li>
+      <li><a href="diamonds.html">Diamonds</a> — the small mechanisms the rest of the system trusts.</li>
+      <li><a href="store.html">Store</a> — the three records, and exactly what commit and retrieve do.</li>
+    </ol>
+    <p>These pages follow the Python in this tree. Some ADRs describe designs the running service has not adopted. Where they disagree, the code wins, and the later pages say so.</p>
+
+    <p class="next">
+      <a href="lifecycle.html">The memory lifecycle</a>
+    </p>
+  </main>
+  <footer>
+    Open this file in a browser. No build step. Source of the claims: <span class="path">src/memu/app/service.py</span>, <span class="path">src/memu/app/agentic.py</span>, <span class="path">src/memu/hosts/bridging/</span>.
+  </footer>
+</body>
+</html>

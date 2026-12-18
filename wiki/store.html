@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>memU wiki — the store</title>
+  <link rel="stylesheet" href="wiki.css">
+</head>
+<body>
+  <header class="top">
+    <a class="mark" href="index.html">memU wiki</a>
+    <nav>
+      <a href="index.html">Start</a>
+      <a href="lifecycle.html">Lifecycle</a>
+      <a href="diamonds.html">Diamonds</a>
+      <a href="store.html" aria-current="page">Store</a>
+    </nav>
+  </header>
+  <main>
+    <p class="kicker">Deeper · records, commit, retrieve</p>
+    <h1>Three records, two writes, one question.</h1>
+    <p class="lede">After the agent has chosen what to keep, the store’s job is identity, vectors, and a way back. There are three record types. Commit is the only writer on this path. Retrieve is a single embedding of the question.</p>
+
+    <h2>The records</h2>
+    <table>
+      <thead>
+        <tr><th>Record</th><th>Identity</th><th>What is embedded</th><th>Role</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>Resource</code></td>
+          <td><code>url</code>, which commit sets from <code>path</code></td>
+          <td>The caption, when it is non-empty and new or changed</td>
+          <td>A workspace file the session created or edited, plus a one-line description. Commit tags the row <code>track="workspace"</code> on every write, including updates of older rows.</td>
+        </tr>
+        <tr>
+          <td><code>RecallFile</code></td>
+          <td><code>(track, name)</code> inside the user scope. <code>track</code> is <code>memory</code> or <code>skill</code>.</td>
+          <td><code>name: description</code> when the file is created, or when an existing description actually changes</td>
+          <td>The durable page. <code>content</code> is the markdown body. The file-level vector is stored on the row. Live retrieve does not rank files by it.</td>
+        </tr>
+        <tr>
+          <td><code>RecallFileSegment</code></td>
+          <td>Belongs to one file. No ordinal.</td>
+          <td>The segment <code>text</code></td>
+          <td>The search unit. Memory: one per kept line. Skill: one <code>name</code> / <code>description</code> block. <code>track</code> is denormalized so filtering does not need a join.</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>Names are normalized before dedupe and lookup: trim, lowercase, spaces and underscores become hyphens. Empty names, path separators, null bytes, <code>.</code>, and <code>..</code> fail the commit during planning, before any embedding call. Repeated <code>(track, name)</code> pairs in one payload collapse to the last one. The same last-wins rule applies to resource paths. Existing rows whose names were stored in an older spelling are left as they are; commit does not migrate them.</p>
+    <p>A url the store already has is updated in place, so <code>id</code> and <code>created_at</code> survive. Surplus duplicate rows for that url are deleted only after the survivor is written. A recall file follows the same in-place update. A brand-new file goes through <code>get_or_create_recall_file</code> and then <code>update_recall_file</code> so the body lands in the same commit.</p>
+
+    <h2>What commit does, in order</h2>
+    <ol>
+      <li>Clean the caller’s <code>user</code> dict through the configured user model. With no user, scope fields stay empty and the store’s own defaults apply.</li>
+      <li>Plan resources and recall files against a snapshot. Request tickets only for captions, descriptions, and segment texts that are new or changed. A caption that is stored without a vector is re-embedded, so a half-written row can heal.</li>
+      <li>Embed every ticket in one provider call.</li>
+      <li>On an atomic backend, plan again inside the write transaction. Embed anything the fresh plan discovered. Repeat until the ticket list and the plan agree.</li>
+      <li>Write resources, then files, then the segment deletes and inserts for each file.</li>
+      <li>Return the written rows with embeddings stripped.</li>
+    </ol>
+    <p>The bridging commit and <code>commit_memorize</code> sit in front of that. They hash the run directory against a manifest, submit only changed markdown plus <code>resources.md</code>, and after a successful backend call they refresh the shared mirror, promote session cursors, and delete the job files and transcripts that were consumed. A file whose bytes changed during the backend call is left out of the new manifest so the next commit picks it up. Cleanup failure after a successful commit is reported as “already committed, do not resubmit” on the developer path, because a second submit could double-apply a run the store already accepted.</p>
+
+    <h2>What retrieve does, in order</h2>
+    <ol>
+      <li>Reject a blank query with <code>empty_query</code>.</li>
+      <li>Normalize <code>where</code>. Embed the query with the <code>embedding</code> profile.</li>
+      <li>If the file layer is enabled (it is, by default), rank <code>RecallFileSegment</code> rows. Optional <code>file.tracks</code> becomes a <code>track__in</code> filter. Default top-k is 5.</li>
+      <li>Load only the files named by those segments (<code>id__in</code>). A file’s score is the maximum score of its hit segments. This is a roll-up, not a second search.</li>
+      <li>If the resource layer is enabled, rank resources whose <code>track</code> is <code>workspace</code>, again top-k 5 by default. Other resource tracks stay out of this result.</li>
+      <li>Return <code>segments</code>, <code>files</code>, and <code>resources</code>, each a list of embedding-free dicts plus <code>score</code>.</li>
+    </ol>
+    <p>The host adapter then applies a minimum score for short or long queries, drops files that lost all their segments to that cutoff, mirrors the surviving files to disk, and prints at most five self-contained hits. <code>ProgressiveRetrieveConfig</code> can turn either layer off or change top-k and the track list. There is no sufficiency check and no second hop.</p>
+
+    <h2>Listing</h2>
+    <p><code>list_all_recall_files</code> pages by <code>(track, name, id)</code>, default 50 rows. The cursor is an opaque url-safe base64 token of that triple. Order is the domain identity, which commit does not reshuffle, so walking <code>next_cursor</code> until it is null neither skips nor repeats. Both tracks are included. The bridging prepare uses this walk to rebuild the shared mirror, and it prunes mirror files that the latest full listing did not keep.</p>
+
+    <h2>A memory line, end to end</h2>
+    <p>Suppose a session establishes that deploy freezes apply only to the payments service. The sharp log still contains the tool output around that sentence. Dehydration keeps the sentence in <code>N.jsonl</code> and drops the tool noise. The agent, reading the existing index, either patches <code>ops-payments-freeze.md</code> or creates it, with one line that states the scope. Commit embeds that line if it is new, and leaves every other line’s vector alone. Months later a question about a payments deploy embeds near that line, the segment ranks, the file comes along with the file’s best score, and the host shows the agent the line plus the path of the mirrored page.</p>
+    <p>A skill for the same area compresses further at search time. The procedure may be a page of branches. The vector that can match a future task is the name and the one-line description. The body travels with the file when the hit is rendered.</p>
+
+    <h2>Where the bytes sit</h2>
+    <table>
+      <thead>
+        <tr><th>Place</th><th>Lifetime</th><th>Holds</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Host session logs</td>
+          <td>The host’s, until the host compacts or deletes them</td>
+          <td>The sharp transcript memU bookmarks and reads</td>
+        </tr>
+        <tr>
+          <td><code>~/.memu/runs/run-&lt;id&gt;/</code></td>
+          <td>One bridging run</td>
+          <td>Windows, job files, uncommitted markdown, <code>resources.md</code></td>
+        </tr>
+        <tr>
+          <td><code>~/.memu/memory</code>, <code>~/.memu/skill</code></td>
+          <td>Cache, refreshed from the store</td>
+          <td>Frontmatter (<code>name</code>, <code>description</code>, <code>updated_at</code>) and the body. Empty memories are absent.</td>
+        </tr>
+        <tr>
+          <td>SQLite, Postgres, in-memory, or Cloud</td>
+          <td>Until a later commit changes the row</td>
+          <td>The three records, including vectors. Local SQLite is the usual <code>MEMU_DB</code>.</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>In-memory, SQLite, and Postgres implement the same repository contract. A change to a filter, a model field, or vector search has to land in all three. Brute-force cosine is the default index. Postgres can use pgvector. The app code asks the repository to search, and it does not care which one answered.</p>
+
+    <h2>Reading map</h2>
+    <ul>
+      <li><span class="path">src/memu/database/models.py</span> — <code>Resource</code>, <code>RecallFile</code>, <code>RecallFileSegment</code></li>
+      <li><span class="path">src/memu/app/agentic.py</span> — list, retrieve, commit, segment text</li>
+      <li><span class="path">src/memu/app/settings.py</span> — retrieve top-k, tracks, database and embedding profiles</li>
+      <li><span class="path">src/memu/hosts/bridging/pipeline.py</span> — prepare, commit, cursor promotion</li>
+      <li><span class="path">src/memu/app/memorize/lifecycle.py</span> — the same loop for <code>memu memorize</code></li>
+      <li><span class="path">src/memu/vector.py</span> — cosine top-k</li>
+      <li><span class="path">docs/adr/0007-three-independent-memory-lines-wiki-graph.md</span> — the layered story (L0 raw, L1 page, L2 segment). The graph and the BM25 fusion in that ADR are not what <code>progressive_retrieve</code> runs.</li>
+      <li><span class="path">docs/adr/0024-memory-clearing-through-commit.md</span> — empty memory bodies</li>
+    </ul>
+
+    <p class="next">
+      <a href="index.html">Back to the start</a>
+      <a class="ghost" href="diamonds.html">Diamonds</a>
+    </p>
+  </main>
+  <footer>
+    Written against this repository’s source. Open <span class="path">wiki/index.html</span> first if you landed here directly.
+  </footer>
+</body>
+</html>

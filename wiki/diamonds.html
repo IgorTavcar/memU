@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>memU wiki — implementation diamonds</title>
+  <link rel="stylesheet" href="wiki.css">
+</head>
+<body>
+  <header class="top">
+    <a class="mark" href="index.html">memU wiki</a>
+    <nav>
+      <a href="index.html">Start</a>
+      <a href="lifecycle.html">Lifecycle</a>
+      <a href="diamonds.html" aria-current="page">Diamonds</a>
+      <a href="store.html">Store</a>
+    </nav>
+  </header>
+  <main>
+    <p class="kicker">Small mechanisms the rest of the system trusts</p>
+    <h1>Implementation diamonds.</h1>
+    <p class="lede">The core idea is a split of labor. The agent judges. The service files. Everything below is a way of making that split safe to retry, safe to share across hosts, and sharp enough to find one line later.</p>
+
+    <article class="diamond">
+      <h2>1. The service has three doors</h2>
+      <p class="where">app/service.py · app/agentic.py · AgenticMixin</p>
+      <p><code>MemoryService</code> is the composition root: config, a pluggable store, and a pool of embedding clients. Callers see <code>list_all_recall_files</code>, <code>progressive_retrieve</code>, and <code>commit_results</code>. Listing is a keyset walk. Retrieve embeds one query and ranks. Commit persists markdown the caller already wrote. Provider-specific HTTP lives under <code>memu.embedding.backends</code>. Storage-neutral cosine lives in <code>memu.vector</code>.</p>
+    </article>
+
+    <article class="diamond">
+      <h2>2. The agent is the compressor</h2>
+      <p class="where">hosts/bridging/instructions.py · MEMORY_JOB_TEMPLATE · SKILL_JOB_TEMPLATE</p>
+      <p>Prepare does not summarize. It writes a self-contained job: the transcript path, the read-only mirror of existing pages, and the run directory where new bytes may appear. The agent picks no-op, patch, or create. The memory template’s strict gate refuses to invent a page for a two-turn lookup. The skill template refuses to invent a skill for a session that merely followed one. Descriptions and filenames are routing cues. A related memory file under about 1200 characters is read before a no-op is allowed; a long file about another subject becomes a sibling page so nothing snowballs.</p>
+    </article>
+
+    <article class="diamond">
+      <h2>3. One embedding trip, then a write</h2>
+      <p class="where">app/agentic.py · _EmbeddingBatch</p>
+      <p>Planning registers every text that needs a vector and gets back a ticket. Identical strings share a ticket, so a repeated line is paid once. <code>resolve</code> calls the provider a single time. A recommit whose captions, descriptions, and lines are unchanged calls the provider zero times. If the provider errors, or returns the wrong count of vectors, nothing has been written, and the caller retries the whole commit. That is what lets the bridging pipeline advance its bookmark on durable success.</p>
+    </article>
+
+    <article class="diamond">
+      <h2>4. Re-plan under the lock</h2>
+      <p class="where">app/agentic.py · commit_results</p>
+      <p>The first plan runs in a snapshot, outside the write. Embeddings happen with no transaction held. Atomic backends — SQLite and in-memory — then plan again inside <code>store.atomic()</code>. If that second look finds texts the first plan did not ticket, the loop embeds those and plans once more before publishing. The diff cannot go stale between “I decided” and “I wrote”. Postgres keeps its own write behavior; the in-memory tests do not prove its batch atomicity.</p>
+    </article>
+
+    <article class="diamond">
+      <h2>5. Segments change by text, not by rewrite</h2>
+      <p class="where">app/agentic.py · _plan_segments</p>
+      <p>A file’s new segment texts are computed before any row is written. Stored segments whose text disappeared are deleted. Only texts the file did not already have are embedded and inserted. An unchanged line keeps its vector across a patch. Ticket <code>0</code> is a real ticket — the code compares <code>description_ticket is not None</code>, because the first request in a batch is zero and would be lost to a truthiness check.</p>
+    </article>
+
+    <article class="diamond">
+      <h2>6. Each track has its own search key</h2>
+      <p class="where">app/agentic.py · _commit_segment_texts_for_file</p>
+      <p>A memory file becomes one segment per content line, in order, with duplicates removed. A query can hit a single fact and the file is rolled up around it, scored by the best line. A skill becomes one segment:</p>
+      <pre><code>name: &lt;kebab-name&gt;
+description: &lt;one line&gt;</code></pre>
+      <p>The skill body stays on the file for the agent to read. Retrieval asks “does this task family match?”, which is what the name and description are for. The segment’s <code>track</code> is copied from the file so a search can filter with a column predicate. Segments are replaced when their text changes, so that copy does not drift.</p>
+    </article>
+
+    <article class="diamond">
+      <h2>7. Dehydration keeps the tail</h2>
+      <p class="where">hosts/bridging/dehydrate.py</p>
+      <p>Sharpening a transcript is a mechanical cut, done before the agent spends a context window on it. Memory drops thinking, tool-use blocks, binary payloads, and transport wrappers, and it leaves the user’s prose. Skill keeps the tools and truncates oversized ones from both ends. Anchor keys — <code>path</code>, <code>command</code>, <code>query</code>, <code>url</code>, and their cousins — are compacted more gently than free-form blobs, so the workflow is still locatable after the cut.</p>
+    </article>
+
+    <article class="diamond">
+      <h2>8. A compaction summary is a fence</h2>
+      <p class="where">hosts/bridging/windowing.py</p>
+      <p>When a host has already replaced older turns with a summary, the window splitter prefers that boundary over an arbitrary byte cut. The summary may ride along as <code>prior_compaction_summary</code> on the first window, inside the 3072-byte prologue, together with at most a short tail of earlier messages (the collector holds 16, then the byte cap trims). The boundary record is valid JSONL (<code>memu_boundary</code>), so the file stays a transcript. The job says to use it for reference resolution and to extract nothing from it. Short-term compression done by the host stays short-term.</p>
+    </article>
+
+    <article class="diamond">
+      <h2>9. The mirror is for reading, the run is for writing</h2>
+      <p class="where">hosts/bridging/layout.py · pipeline.py</p>
+      <p>One <code>Layout</code> object is the path contract prepare and commit share. <code>~/.memu/memory</code> and <code>~/.memu/skill</code> are a read-only cache refreshed from <code>list_all_recall_files</code>. Uncommitted edits live under <code>~/.memu/runs/run-&lt;id&gt;/</code>. Refreshing the mirror cannot clobber a run in progress. Host cursors live beside that, under the host’s state directory. The agent is told the mirror path and the run path as concrete strings, so it does no path invention. Writes use a temp file in the same directory and <code>os.replace</code>, so a reader never sees a half-written page.</p>
+    </article>
+
+    <article class="diamond">
+      <h2>10. Empty memory is how recall ends</h2>
+      <p class="where">hosts/bridging/recall_files.py · app/agentic.py</p>
+      <p>A memory whose body strips to nothing is still a legal commit. The row remains, so its identity and description can be listed. Its old line-segments are removed, because the new text set is empty. The mirror writer unlinks the markdown file and does not leave a frontmatter shell behind. Prepare and retrieve use the same writer, so an empty memory is not advertised as a path. A missing local file does not, by itself, clear the store: commit only submits files the diff says changed.</p>
+    </article>
+
+    <article class="diamond">
+      <h2>11. Cosine refuses vectors it cannot score</h2>
+      <p class="where">vector.py · cosine_topk</p>
+      <p>The ranker is storage-neutral. It drops <code>None</code>, empty vectors, wrong dimensions, and non-finite values, including rows that overflow when cast to float32. A zero-length vector cannot divide the space, so the denominator carries <code>1e-9</code>. Top-k uses <code>argpartition</code> when the corpus is larger than k, then sorts only the winners. Backends with a native index, such as pgvector, answer the same contract from their own query. Backends without one brute-force this function. Either way, unusable rows never enter the ranking.</p>
+    </article>
+
+    <article class="diamond">
+      <h2>12. A hit arrives able to stand alone</h2>
+      <p class="where">hosts/retrieval.py · _shape_for_agent</p>
+      <p>The store returns segments, the files those segments belong to, and resources. The inject path joins them into hits an agent can use without a second lookup: matched text, score, track, description, timestamps, and a filesystem path when the mirror write succeeded. Database ids and scope fields stay inside. At most five hits go out, so a per-turn hook stays cheap. Files that matched with no segment text still appear as source-only hits. The prefix on the payload says score filtering is a cutoff, and that zero hits means the call worked.</p>
+    </article>
+
+    <article class="diamond">
+      <h2>13. Scope is a validated filter</h2>
+      <p class="where">app/service.py · _normalize_where · database/models.py</p>
+      <p>Who a row belongs to comes from <code>UserConfig.model</code>. The default model has <code>user_id</code> and <code>agent_id</code>. A <code>where</code> key must be one of those fields, optionally with a lookup suffix such as <code>__in</code>. An unknown field raises. Blank values are skipped. Scoped records are built by merging that user model with <code>Resource</code>, <code>RecallFile</code>, and <code>RecallFileSegment</code>, and the merge refuses overlapping field names. Every list and every vector search in the three doors goes through this cleaning.</p>
+    </article>
+
+    <p class="next">
+      <a href="store.html">The three records, up close</a>
+      <a class="ghost" href="lifecycle.html">Back to the lifecycle</a>
+    </p>
+  </main>
+  <footer>
+    The embedding client cache is <span class="path">app/client_pool.py</span>. Profiles always include <code>default</code>, and <code>embedding</code> aliases it unless you set both.
+  </footer>
+</body>
+</html>
