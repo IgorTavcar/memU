@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="sl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>memU wiki — memory lifecycle</title>
+  <link rel="stylesheet" href="../wiki.css">
+</head>
+<body>
+  <header class="top">
+    <a class="mark" href="index.html">memU wiki</a>
+    <nav>
+      <a href="index.html">Začetek</a>
+      <a href="lifecycle.html" aria-current="page">Lifecycle</a>
+      <a href="diamonds.html">Diamonds</a>
+      <a href="store.html">Store</a>
+      <a href="../lifecycle.html" lang="en">EN</a>
+    </nav>
+  </header>
+  <main>
+    <p class="kicker">Kratkoročno ostro → dolgoročno stisnjeno</p>
+    <h1>Isto dejstvo v šestih ločljivostih.</h1>
+    <p class="lede">Seja se začne kot oster dnevnik. Trajen memory je majhna stran, ki se jo je agent odločil napisati. memU prenaša bajte med temi oblikami. Ne izmišlja si stavka, ki ostane shranjen.</p>
+
+    <p>Migracija je izvedljiva, ker ima vsaka stopnja v repozitoriju konkreten artefakt. Samo ena stopnja je presoja. Ostale so rezi, kazalci, indeksi in pot nazaj v naslednji prompt.</p>
+
+    <ol class="rail">
+      <li>
+        <span class="tag sharp">Sharp</span>
+        <div>
+          <h3>1. Host session log</h3>
+          <p>Živi transkript: sporočila, klici orodij, včasih sledi razmišljanja (thinking traces) in slike. Vsak host ga hrani na svojem mestu. memU ga bere prek <code>TranscriptSource</code> in ni lastnik datoteke.</p>
+        </div>
+      </li>
+      <li>
+        <span class="tag sharp">Bookmark</span>
+        <div>
+          <h3>2. Session cursor</h3>
+          <p>Manifest si zapomni, kako daleč je prišel prejšnji zagon: število vrstic, časovni žig in, kadar host prepisuje, generacijo. Prepare <em>pripravi</em> (stage) nov cursor. Commit ga <em>uveljavi</em> (promote), in to samo za seje, ki jih je zagon dejansko pokril.</p>
+        </div>
+      </li>
+      <li>
+        <span class="tag mid">Cut</span>
+        <div>
+          <h3>3. Dehydrated window</h3>
+          <p>Novi obrati so razrezani v oštevilčen par: <code>N.jsonl</code> za memory (proza) in <code>N_full.jsonl</code> za skill (proza ter omejena orodja). Ogromne seje se najprej razdelijo na meji compactiona, nato na uporabniškem obratu.</p>
+        </div>
+      </li>
+      <li>
+        <span class="tag mid">Prologue</span>
+        <div>
+          <h3>4. Prior context</h3>
+          <p>Okno se lahko odpre z read-only prologom: zadnjim compaction povzetkom hosta ter nekaj prejšnjimi sporočili, omejeno na 3072 bajtov. Obstaja zato, da se razrešijo zaimki. Job prepoveduje pridobivanje memory ali skill zapisov iz njega.</p>
+        </div>
+      </li>
+      <li>
+        <span class="tag long">Kept</span>
+        <div>
+          <h3>5. Agent markdown</h3>
+          <p>Agent zapiše <code>memory/*.md</code> ali <code>skill/*.md</code> v izoliran run direktorij ali pa ne zapiše ničesar. To je korak stiskanja: izbira, eno dejstvo na vrstico ali skill postopek. Patch ostane pod približno 1500 znaki; druga tema postane sestrska datoteka.</p>
+        </div>
+      </li>
+      <li>
+        <span class="tag long">Filed</span>
+        <div>
+          <h3>6. Store, nato naslednji obrat</h3>
+          <p>Commit naredi embedding sprememb in zapiše resources, recall files ter segments. Kasnejši retrieve naredi embedding vprašanja, razvrsti segmente, jih združi po datotekah in vrne največ pet zadetkov, ki jih host umesti v kontekst.</p>
+        </div>
+      </li>
+    </ol>
+
+    <h2>Kaj vsak rez zavrže</h2>
+    <table>
+      <thead>
+        <tr><th>Stopnja</th><th>Ohranjeno</th><th>Zavrženo ali omejeno</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Memory transcript</td>
+          <td>Pogovorna proza</td>
+          <td>Thinking traces, bloki klicev orodij, binarni mediji, transportne oznake hosta, kot je <code>task-notification</code></td>
+        </tr>
+        <tr>
+          <td>Skill transcript</td>
+          <td>Proza ter klici in rezultati orodij</td>
+          <td>Thinking traces in inline binarni podatki. Besedilo orodij nad 1600 znaki obdrži začetek 800 in konec 600 znakov, ker so napake na koncu. Poti in ukazi so sidrna polja (anchor fields) in preživijo dlje.</td>
+        </tr>
+        <tr>
+          <td>Window</td>
+          <td>Celi obrati znotraj bajtnega proračuna</td>
+          <td>Memory windows ciljajo na 32 KiB. Skill windows ciljajo na 45 KiB. Seja, ki ne gre v okvir, je označena kot <code>partial</code> in se nadaljuje ob naslednjem zagonu.</td>
+        </tr>
+        <tr>
+          <td>Majhne seje</td>
+          <td>Do šest sosednjih sej v eni datoteki</td>
+          <td>Združene le, če je vsaka majhna (približno 16 KiB memory besedila, 20 KiB skill besedila). Oznaka <code>session_start</code> jih loči. En prepare ustvari največ 10 takšnih skupin.</td>
+        </tr>
+        <tr>
+          <td>Memory stran</td>
+          <td>Konkretne vrstice: kdo, kaj, katera stran, kateri obseg</td>
+          <td>Prazne vrstice in markdown naslovi. Naslovi so od <code>#</code> do <code>######</code>, ki jim sledi presledek, tabulator ali konec vrstice. <code>#123</code> ostane besedilo.</td>
+        </tr>
+        <tr>
+          <td>Skill stran</td>
+          <td>Postopek v telesu datoteke</td>
+          <td>Iskanje uporablja en sam segment, <code>name</code> in <code>description</code>. Telo je shranjeno in prikazano, vendar se ne reže na vrstice.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2>Dve sledi iz enega dnevnika</h2>
+    <p>Memory in skill sta različni obdelavi iste seje, pripravljeni skupaj in shranjeni (commit) skupaj.</p>
+    <ul>
+      <li><strong>Memory</strong> sprašuje »katero stabilno dejstvo o tem uporabniku se je pojavilo?« Poizvedba, preverjanje sintakse ali rutinski zagon brez stališča in brez popravka je no-op, tudi kadar je tema že v beležnici.</li>
+      <li><strong>Skill</strong> sprašuje »kateri ponovljivi potek dela je agent pravkar izvedel?« Natančno sledenje obstoječemu skillu je no-op. Nova veja znotraj znane naloge naredi patch tega skilla. Nova družina nalog ustvari novega.</li>
+      <li><strong>Resources</strong> so tretji, tanjši zapis. Skill job pripne poti, ki jih je asistent ustvaril ali uredil. Kasnejši job te poti opiše. Commit shrani vsako pot s tem opisom na sledi <code>workspace</code>, da lahko vprašanje najde datoteko, ki se je je agent dotaknil.</li>
+    </ul>
+    <p>Ista oblika služi hostom in razvijalskemu ukazu <code>memu memorize</code>. Oba materializirata transkript, zrcalita obstoječe strani, zapišeta iste job predloge in zaključita v <code>commit_results</code>.</p>
+
+    <h2>Dolgoročno ostane specifično</h2>
+    <p>Memory job namenoma določa velikost: ciljaj na približno 300–1200 znakov, raje razdeli, kot da presežeš okoli 1500, in vsako dejstvo zapiši kot eno fizično vrstico, ki ima smisel tudi sama zase. Dolg pogovor z dvema temama postane dve sestrski datoteki, ki si delita predpono <code>domain-topic</code> (<code>proj-…</code>, <code>ops-…</code>, <code>profile-…</code>), tako da se razvrstita skupaj, a se še vedno pridobivata ločeno.</p>
+    <p>To je politika stiskanja. Obseg pade, ker je večina obratov zavrnjena. Natančnost ostane visoka, ker ohranjena vrstica imenuje subjekt, trditev in obseg (»velja samo za X«). Sploščen zapis »razpravljali smo o A in B« je točno to, česar predloga agentu prepoveduje pisati.</p>
+    <div class="aside">
+      <p>Host compaction je drugačen kompresor. Host lahko zamenja star odsek pogovora s povzetkom. memU ta povzetek obravnava kot <strong>mejo in prolog</strong>. Okna se razdelijo tam, da povzetek in obrati za njim ostanejo skladni. Prolog je označen kot <code>prior_context_readonly</code>. Pridobivanje iz njega bi že zamegljen povzetek opralo v trajno stran, zato job to prepoveduje.</p>
+    </div>
+
+    <h2>Kazalec se premakne zadnji</h2>
+    <p>Prepare zapiše kandidatne cursorje v pending datoteko. Če embedding ne uspe, <code>commit_results</code> ne zapiše ničesar, pending datoteka se ne uveljavi in isti obrati ostanejo na voljo. Če commit uspe, <code>promote_session_changes</code> prekopira nov cursor le, če se manifest še vedno ujema z izhodiščem iz prepare ali če je drug uspešen commit premaknil isto generacijo naprej, vendar ne mimo tega zagona. Cursor se nikoli ne prevrti nazaj.</p>
+    <p>Spremembe, ki prispejo v run direktorij med potekom commita, so zaznane prek content hasha in ostanejo neoznačene, tako da jih naslednji commit še vedno vidi.</p>
+    <p>Velika okna se commitajo samostojno. Manjši izhodi si lahko delijo delavski batch, do približno 50 KiB in štirih izhodov. Streaming zagon zavrne ročni commit celotnega delovnega prostora; prepare je način za ponovni poskus preostalih obratov.</p>
+
+    <h2>Pot nazaj</h2>
+    <p>Retrieve je obratna migracija in je namenoma majhen. Vprašanje dobi embedding enkrat. Vektorji segmentov so razvrščeni po kosinusni podobnosti. Ocena vsake datoteke je najboljša ocena med njenimi zadetimi segmenti. Opisi virov (resource captions) so razvrščeni posebej, in samo vrstice z oznako <code>workspace</code>. Host to nato oblikuje v največ pet zadetkov: ujemajoča se vrstica, opis in sled datoteke ter pot do zrcaljenega markdowna, kadar je bil zapisan. Ovojno besedilo agentu pove, da so to referenčni podatki.</p>
+    <p>Kratko in dolgo vprašanje lahko uporabita različni minimalni oceni. Filter ocen je prag (cutoff). Prazen rezultat je uspešen retrieve.</p>
+
+    <h2>Pozabljanje</h2>
+    <p>Prazno ali samo iz presledkov sestavljeno telo memory strani je način, kako stran zapusti recall. Commit obdrži vrstico datoteke, izbriše segmente, katerih vrstice so izginile, mirror writer pa odstrani <code>~/.memu/memory/&lt;name&gt;.md</code>. List lahko še vedno vidi ime. Iskanje po podobnosti ga ne more zadeti. Prazen opis na obstoječi datoteki ne izbriše starega opisa ali njenega file-level vektorja. Skills tega pravila čiščenja ne uporabljajo: skill s praznim telesom ima še vedno svoj segment iz imena in opisa.</p>
+
+    <h2>Česa ta slika ne vključuje</h2>
+    <ul>
+      <li>Znotraj <code>MemoryService</code> ni samodejnega povzemalnika. No-op pusti oster dnevnik nemigriran, cursor pa se po commitu zagona vseeno premakne naprej, ker je bila odločitev »nič za obdržati«.</li>
+      <li>Grafa strani ni. ADR 0007 je nekoč skiciral wiki povezave in hibrid kosinusne podobnosti ter BM25. Živa pot retrieve razvršča po kosinusu nad segmenti in nad opisi virov.</li>
+      <li>Memory in skill si delita eno tabelo <code>RecallFile</code>, ločeno po stolpcu <code>track</code>. Neodvisna sta v jobih in v obliki segmentov, nista pa ločeni podatkovni bazi.</li>
+    </ul>
+
+    <p class="next">
+      <a href="diamonds.html">Implementacijski diamanti</a>
+      <a class="ghost" href="index.html">Nazaj na začetek</a>
+    </p>
+  </main>
+  <footer>
+    Proračuni so v <span class="path">hosts/bridging/windowing.py</span> in <span class="path">hosts/bridging/dehydrate.py</span>. Besedilo presoje je <span class="path">hosts/bridging/instructions.py</span>. Promocija je <span class="path">hosts/bridging/transcripts.py</span> in <span class="path">hosts/bridging/pipeline.py</span>.
+  </footer>
+</body>
+</html>

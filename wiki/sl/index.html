@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="sl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>memU wiki — začni tukaj</title>
+  <link rel="stylesheet" href="../wiki.css">
+</head>
+<body>
+  <header class="top">
+    <a class="mark" href="index.html">memU wiki</a>
+    <nav>
+      <a href="index.html" aria-current="page">Začetek</a>
+      <a href="lifecycle.html">Lifecycle</a>
+      <a href="diamonds.html">Diamonds</a>
+      <a href="store.html">Store</a>
+      <a href="../index.html" lang="en">EN</a>
+    </nav>
+  </header>
+  <main>
+    <p class="kicker">Za začetnike · nato mehanizmi</p>
+    <h1>Skupna beležnica, ki jo agent piše sam.</h1>
+    <p class="lede">memU hrani zapiske, ki preživijo posamezen pogovor. Zapiski so običajen markdown. Agent, ki ga že uporabljaš, se sam odloči, kaj je vredno shraniti. memU te zapiske shrani in ti kasneje vrne prave.</p>
+
+    <h2>Celotna ideja</h2>
+    <p>Programerski agent pozabi vse, ko se seja konča. Transkript je še vedno na disku — dolg, neurejen in poln izpisov orodij — vendar ga naslednja seja ne odpre. memU je navada branja tega transkripta, ohranjanja nekaj trajnih strani in prikazovanja teh strani, ko se naslednjič pojavi podobno vprašanje.</p>
+    <p><code>MemoryService</code> nikoli ne kliče chat modela. Njegov javni vmesnik sestavljajo tri metode: izpis strani, iskanje po njih in shranjevanje strani, ki jih je agent že napisal. Embeddings so edini klici modelov in obstajajo zato, da kasnejše vprašanje najde stran po pomenu.</p>
+
+    <div class="cards">
+      <article class="card">
+        <h3>Memory</h3>
+        <p>Stabilna dejstva o tebi in tvojem delu: preferenca, popravek, past v projektu. Vsako dejstvo je ena zaključena vrstica, s svojim subjektom in svojimi omejitvami.</p>
+      </article>
+      <article class="card">
+        <h3>Skill</h3>
+        <p>Ponovljiv način izvedbe določene vrste naloge, vključno z vejami in pastmi. Agent to izlušči iz tega, kar je dejansko naredil, skupaj z orodji.</p>
+      </article>
+    </div>
+
+    <h2>Dan po vrstnem redu</h2>
+    <ol>
+      <li>Delaš v Codex, Claude Code, Cursor, pi, Hermes, OpenClaw ali WorkBuddy. Host zapisuje session log.</li>
+      <li>Bridging zagon vzame samo <em>novi</em> del tega dnevnika. Odstrani šum, razdeli ogromne seje v okna (windows) in zapiše job datoteko, ki že vsebuje poti.</li>
+      <li>Agent prebere job. Lahko ne naredi ničesar. Lahko popravi (patch) stran. Lahko napiše novo. Ne narediti ničesar je uspešen izid.</li>
+      <li>Commit prebere ves markdown, ki ga je agent pustil za sabo, in ga shrani. Kazalec (bookmark) v session logu se premakne šele po uspešnem shranjevanju.</li>
+      <li>Ob kasnejšem obratu (turn) host zažene retrieve. memU naredi embedding vprašanja, poišče najbližje vrstice in vrne peščico zapiskov kot referenčne podatke.</li>
+    </ol>
+    <p>Veliko hostov, ena shramba. Dejstvo, naučeno v Claude Code, je mogoče pridobiti v Codex, ker oba komunicirata z istim nastavljenim backendom — lokalno SQLite ali Postgres datoteko ali memU Cloud.</p>
+
+    <h2>Kaj tukaj pomeni »stisnjeno«</h2>
+    <p>Session log je ostra kopija: vsak obrat, ki ga je host shranil. Memory stran je dolgoročna kopija: nekaj vrstic, za katere je nekdo presodil, da so vredne ohranitve. Stiskanje je izbira, kaj obdržati, zapisano tako, da je vsako vrstico mogoče najti samostojno. Besedilo v jobu agentu naroča, naj ohrani konkretne podrobnosti — številke, poti, katero stran kompromisa si izbral — in naj zavrne nejasne povzetke.</p>
+    <p>Ta migracija je izvedljiva in koda je že zgrajena kot takšen pipeline. Naslednja stran predstavi vsako predstavitev posebej.</p>
+
+    <h2>Kako brati naprej</h2>
+    <ol>
+      <li><a href="lifecycle.html">Lifecycle</a> — session log, izostreno okno, agent stran, shranjeni segmenti, naslednji obrat.</li>
+      <li><a href="diamonds.html">Diamonds</a> — majhni mehanizmi, na katere se zanaša preostanek sistema.</li>
+      <li><a href="store.html">Store</a> — trije zapisi ter natančno delovanje commit in retrieve.</li>
+    </ol>
+    <p>Te strani sledijo Python kodi v tem repozitoriju. Nekateri ADR-ji opisujejo zasnove, ki jih delujoča storitev ni prevzela. Kjer se ne ujemata, velja koda, in kasnejše strani na to opozorijo.</p>
+
+    <p class="next">
+      <a href="lifecycle.html">Memory lifecycle</a>
+    </p>
+  </main>
+  <footer>
+    Odpri to datoteko v brskalniku. Brez koraka gradnje. Vir trditev: <span class="path">src/memu/app/service.py</span>, <span class="path">src/memu/app/agentic.py</span>, <span class="path">src/memu/hosts/bridging/</span>.
+  </footer>
+</body>
+</html>

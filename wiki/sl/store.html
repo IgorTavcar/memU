@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="sl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>memU wiki — the store</title>
+  <link rel="stylesheet" href="../wiki.css">
+</head>
+<body>
+  <header class="top">
+    <a class="mark" href="index.html">memU wiki</a>
+    <nav>
+      <a href="index.html">Začetek</a>
+      <a href="lifecycle.html">Lifecycle</a>
+      <a href="diamonds.html">Diamonds</a>
+      <a href="store.html" aria-current="page">Store</a>
+      <a href="../store.html" lang="en">EN</a>
+    </nav>
+  </header>
+  <main>
+    <p class="kicker">Globlje · zapisi, commit, retrieve</p>
+    <h1>Trije zapisi, dva zapisa v bazo, eno vprašanje.</h1>
+    <p class="lede">Ko se agent odloči, kaj obdržati, je naloga shrambe identiteta, vektorji in pot nazaj. Obstajajo tri vrste zapisov. Commit je edini pisalec na tej poti. Retrieve je en sam embedding vprašanja.</p>
+
+    <h2>Zapisi</h2>
+    <table>
+      <thead>
+        <tr><th>Zapis</th><th>Identiteta</th><th>Kaj dobi embedding</th><th>Vloga</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>Resource</code></td>
+          <td><code>url</code>, ki ga commit nastavi iz <code>path</code></td>
+          <td>Opis (caption), kadar ni prazen in je nov ali spremenjen</td>
+          <td>Datoteka delovnega prostora, ki jo je seja ustvarila ali uredila, plus enovrstični opis. Commit označi vrstico z <code>track="workspace"</code> ob vsakem zapisu, vključno s posodobitvami starejših vrstic.</td>
+        </tr>
+        <tr>
+          <td><code>RecallFile</code></td>
+          <td><code>(track, name)</code> znotraj uporabniškega obsega. <code>track</code> je <code>memory</code> ali <code>skill</code>.</td>
+          <td><code>name: description</code>, kadar je datoteka ustvarjena ali kadar se obstoječi opis dejansko spremeni</td>
+          <td>Trajna stran. <code>content</code> je telo v markdownu. File-level vektor je shranjen v vrstici. Živi retrieve datotek ne razvršča po njem.</td>
+        </tr>
+        <tr>
+          <td><code>RecallFileSegment</code></td>
+          <td>Pripada eni datoteki. Brez zaporedne številke.</td>
+          <td>Besedilo segmenta (<code>text</code>)</td>
+          <td>Iskalna enota. Memory: ena na ohranjeno vrstico. Skill: en blok <code>name</code> / <code>description</code>. <code>track</code> je denormaliziran, da filtriranje ne potrebuje joina.</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>Imena se normalizirajo pred odstranjevanjem dvojnikov in iskanjem: obrezovanje, male črke, presledki in podčrtaji postanejo vezaji. Prazna imena, ločila poti, ničelni bajti, <code>.</code> in <code>..</code> povzročijo neuspeh commita med načrtovanjem, pred katerim koli klicem embeddinga. Ponovljeni pari <code>(track, name)</code> v enem payloadu se združijo v zadnjega. Isto pravilo zadnji-zmaga velja za poti virov. Obstoječe vrstice, katerih imena so bila shranjena v starejšem zapisu, ostanejo takšne, kot so; commit jih ne migrira.</p>
+    <p>Url, ki ga shramba že ima, se posodobi na mestu, tako da <code>id</code> in <code>created_at</code> preživita. Odvečne podvojene vrstice za ta url se izbrišejo šele po tem, ko je preživela vrstica zapisana. Recall file sledi isti posodobitvi na mestu. Povsem nova datoteka gre skozi <code>get_or_create_recall_file</code> in nato <code>update_recall_file</code>, da telo pristane v istem commitu.</p>
+
+    <h2>Kaj naredi commit, po vrstnem redu</h2>
+    <ol>
+      <li>Očisti klicateljev slovar <code>user</code> prek nastavljenega uporabniškega modela. Brez uporabnika ostanejo polja obsega prazna in veljajo privzete nastavitve shrambe.</li>
+      <li>Načrtuje resources in recall files na podlagi posnetka stanja (snapshot). Zahteva tickete samo za opise virov, opise strani in besedila segmentov, ki so novi ali spremenjeni. Opis vira, ki je shranjen brez vektorja, dobi nov embedding, da se na pol zapisana vrstica lahko pozdravi.</li>
+      <li>Naredi embedding za vsak ticket v enem klicu ponudnika.</li>
+      <li>Na atomičnem backendu ponovno načrtuje znotraj pisalne transakcije. Naredi embedding za vse, kar je svež načrt odkril. Ponavlja, dokler se seznam ticketov in načrt ne ujemata.</li>
+      <li>Zapiše vire, nato datoteke, nato brisanje in vstavljanje segmentov za vsako datoteko.</li>
+      <li>Vrne zapisane vrstice brez embeddingov.</li>
+    </ol>
+    <p>Bridging commit in <code>commit_memorize</code> stojita pred tem. Izračunata hash run direktorija glede na manifest, pošljeta le spremenjen markdown in <code>resources.md</code>, po uspešnem klicu backenda pa osvežita skupno zrcalo, uveljavita session cursorje in izbrišeta porabljene job datoteke ter transkripte. Datoteka, katere bajti so se spremenili med klicem backenda, je izpuščena iz novega manifesta, tako da jo pobere naslednji commit. Napaka čiščenja po uspešnem commitu se na razvijalski poti javi kot »already committed, do not resubmit«, ker bi druga oddaja lahko dvakrat uveljavila zagon, ki ga je shramba že sprejela.</p>
+
+    <h2>Kaj naredi retrieve, po vrstnem redu</h2>
+    <ol>
+      <li>Zavrne prazno poizvedbo z <code>empty_query</code>.</li>
+      <li>Normalizira <code>where</code>. Naredi embedding poizvedbe s profilom <code>embedding</code>.</li>
+      <li>Če je file plast omogočena (privzeto je), razvrsti vrstice <code>RecallFileSegment</code>. Neobvezni <code>file.tracks</code> postane filter <code>track__in</code>. Privzeti top-k je 5.</li>
+      <li>Naloži samo datoteke, ki jih imenujejo ti segmenti (<code>id__in</code>). Ocena datoteke je največja ocena njenih zadetih segmentov. To je združitev (roll-up), ne drugo iskanje.</li>
+      <li>Če je resource plast omogočena, razvrsti vire, katerih <code>track</code> je <code>workspace</code>, spet privzeto top-k 5. Druge sledi virov ostanejo zunaj tega rezultata.</li>
+      <li>Vrne <code>segments</code>, <code>files</code> in <code>resources</code>, vsak je seznam slovarjev brez embeddingov ter <code>score</code>.</li>
+    </ol>
+    <p>Host adapter nato uporabi minimalno oceno za kratke ali dolge poizvedbe, izloči datoteke, ki so zaradi tega praga izgubile vse svoje segmente, zrcali preživele datoteke na disk in izpiše največ pet samozadostnih zadetkov. <code>ProgressiveRetrieveConfig</code> lahko izklopi katero koli plast ali spremeni top-k in seznam sledi. Ni preverjanja zadostnosti in ni drugega skoka.</p>
+
+    <h2>Izpisovanje (Listing)</h2>
+    <p><code>list_all_recall_files</code> strani po <code>(track, name, id)</code>, privzeto 50 vrstic. Cursor je neprosojen url-safe base64 žeton te trojice. Vrstni red je domenska identiteta, ki je commit ne premeša, zato hoja po <code>next_cursor</code>, dokler ni null, ničesar ne preskoči ali ponovi. Vključeni sta obe sledi. Bridging prepare uporablja ta sprehod za ponovno gradnjo skupnega zrcala in obreže zrcalne datoteke, ki jih zadnji popolni izpis ni obdržal.</p>
+
+    <h2>Memory vrstica, od začetka do konca</h2>
+    <p>Recimo, da seja ugotovi, da zamrznitve objav (deploy freezes) veljajo samo za storitev payments. Ostri dnevnik še vedno vsebuje izpis orodij okoli tega stavka. Dehydration obdrži stavek v <code>N.jsonl</code> in zavrže šum orodij. Agent, ki prebere obstoječe kazalo, bodisi popravi <code>ops-payments-freeze.md</code> bodisi ga ustvari, z eno vrstico, ki navaja obseg. Commit naredi embedding te vrstice, če je nova, vektorje vseh drugih vrstic pa pusti pri miru. Mesece kasneje vprašanje o objavi za payments dobi embedding blizu te vrstice, segment se razvrsti visoko, datoteka pride zraven z najboljšo oceno datoteke, host pa agentu prikaže vrstico ter pot do zrcaljene strani.</p>
+    <p>Skill za isto področje se ob iskanju stisne še bolj. Postopek je lahko stran polna vej. Vektor, ki se lahko ujame s prihodnjo nalogo, sta ime in enovrstični opis. Telo potuje z datoteko, ko se zadetek prikaže.</p>
+
+    <h2>Kje sedijo bajti</h2>
+    <table>
+      <thead>
+        <tr><th>Mesto</th><th>Življenjska doba</th><th>Hrani</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Host session logs</td>
+          <td>Last hosta, dokler jih host ne stisne ali izbriše</td>
+          <td>Oster transkript, ki ga memU zaznamuje in bere</td>
+        </tr>
+        <tr>
+          <td><code>~/.memu/runs/run-&lt;id&gt;/</code></td>
+          <td>En bridging zagon</td>
+          <td>Okna, job datoteke, necommitan markdown, <code>resources.md</code></td>
+        </tr>
+        <tr>
+          <td><code>~/.memu/memory</code>, <code>~/.memu/skill</code></td>
+          <td>Predpomnilnik, osvežen iz shrambe</td>
+          <td>Frontmatter (<code>name</code>, <code>description</code>, <code>updated_at</code>) in telo. Prazni memory zapisi so odsotni.</td>
+        </tr>
+        <tr>
+          <td>SQLite, Postgres, in-memory ali Cloud</td>
+          <td>Dokler kasnejši commit ne spremeni vrstice</td>
+          <td>Trije zapisi, vključno z vektorji. Lokalni SQLite je običajni <code>MEMU_DB</code>.</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>In-memory, SQLite in Postgres izvajajo isto pogodbo repozitorija. Sprememba filtra, polja modela ali vektorskega iskanja mora pristati v vseh treh. Kosinusna podobnost z grobo silo je privzeti indeks. Postgres lahko uporablja pgvector. Koda aplikacije prosi repozitorij za iskanje in ji ni mar, kateri je odgovoril.</p>
+
+    <h2>Zemljevid branja</h2>
+    <ul>
+      <li><span class="path">src/memu/database/models.py</span> — <code>Resource</code>, <code>RecallFile</code>, <code>RecallFileSegment</code></li>
+      <li><span class="path">src/memu/app/agentic.py</span> — izpis, retrieve, commit, besedilo segmentov</li>
+      <li><span class="path">src/memu/app/settings.py</span> — retrieve top-k, sledi, profili baze in embeddinga</li>
+      <li><span class="path">src/memu/hosts/bridging/pipeline.py</span> — prepare, commit, promocija cursorja</li>
+      <li><span class="path">src/memu/app/memorize/lifecycle.py</span> — ista zanka za <code>memu memorize</code></li>
+      <li><span class="path">src/memu/vector.py</span> — kosinusni top-k</li>
+      <li><span class="path">docs/adr/0007-three-independent-memory-lines-wiki-graph.md</span> — plastna zgodba (L0 surovo, L1 stran, L2 segment). Graf in združevanje BM25 v tem ADR nista to, kar poganja <code>progressive_retrieve</code>.</li>
+      <li><span class="path">docs/adr/0024-memory-clearing-through-commit.md</span> — prazna telesa memory strani</li>
+    </ul>
+
+    <p class="next">
+      <a href="index.html">Nazaj na začetek</a>
+      <a class="ghost" href="diamonds.html">Diamonds</a>
+    </p>
+  </main>
+  <footer>
+    Napisano glede na izvorno kodo tega repozitorija. Odpri najprej <span class="path">wiki/sl/index.html</span>, če si pristal neposredno tukaj.
+  </footer>
+</body>
+</html>

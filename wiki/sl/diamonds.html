@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="sl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>memU wiki — implementation diamonds</title>
+  <link rel="stylesheet" href="../wiki.css">
+</head>
+<body>
+  <header class="top">
+    <a class="mark" href="index.html">memU wiki</a>
+    <nav>
+      <a href="index.html">Začetek</a>
+      <a href="lifecycle.html">Lifecycle</a>
+      <a href="diamonds.html" aria-current="page">Diamonds</a>
+      <a href="store.html">Store</a>
+      <a href="../diamonds.html" lang="en">EN</a>
+    </nav>
+  </header>
+  <main>
+    <p class="kicker">Majhni mehanizmi, ki jim preostanek sistema zaupa</p>
+    <h1>Implementacijski diamanti.</h1>
+    <p class="lede">Osrednja zamisel je delitev dela. Agent presoja. Storitev shranjuje. Vse spodaj je način, kako to delitev narediti varno za ponovne poskuse, varno za deljenje med hosti in dovolj ostro, da kasneje najde eno samo vrstico.</p>
+
+    <article class="diamond">
+      <h2>1. Storitev ima troje vrat</h2>
+      <p class="where">app/service.py · app/agentic.py · AgenticMixin</p>
+      <p><code>MemoryService</code> je koren sestavljanja (composition root): konfiguracija, zamenljiva shramba in bazen embedding odjemalcev. Klicatelji vidijo <code>list_all_recall_files</code>, <code>progressive_retrieve</code> in <code>commit_results</code>. Izpis je sprehod po ključih (keyset walk). Retrieve naredi embedding ene poizvedbe in razvršča. Commit shrani markdown, ki ga je klicatelj že napisal. HTTP, specifičen za ponudnika, živi pod <code>memu.embedding.backends</code>. Kosinusna podobnost, neodvisna od shrambe, živi v <code>memu.vector</code>.</p>
+    </article>
+
+    <article class="diamond">
+      <h2>2. Agent je kompresor</h2>
+      <p class="where">hosts/bridging/instructions.py · MEMORY_JOB_TEMPLATE · SKILL_JOB_TEMPLATE</p>
+      <p>Prepare ne povzema. Zapiše samozadosten job: pot do transkripta, read-only zrcalo obstoječih strani in run direktorij, kjer se lahko pojavijo novi bajti. Agent izbere no-op, patch ali create. Stroga vrata predloge za memory zavrnejo izmišljanje strani za dvostopenjsko poizvedbo. Predloga za skill zavrne izmišljanje skilla za sejo, ki je le sledila obstoječemu. Opisi in imena datotek so usmerjevalni namigi. Sorodna memory datoteka pod približno 1200 znaki se prebere, preden je dovoljen no-op; dolga datoteka o drugi temi postane sestrska stran, da se nič ne kopiči v kepo.</p>
+    </article>
+
+    <article class="diamond">
+      <h2>3. En obisk za embedding, nato zapis</h2>
+      <p class="where">app/agentic.py · _EmbeddingBatch</p>
+      <p>Načrtovanje registrira vsako besedilo, ki potrebuje vektor, in vrne ticket. Enaki nizi si delijo isti ticket, zato je ponovljena vrstica plačana le enkrat. <code>resolve</code> pokliče ponudnika enkrat samkrat. Ponovni commit, katerega opisi virov, opisi strani in vrstice so nespremenjeni, pokliče ponudnika ničkrat. Če ponudnik vrne napako ali napačno število vektorjev, ni bilo zapisano nič in klicatelj ponovi celoten commit. To omogoča bridging pipelinu, da premakne svoj kazalec ob trajnem uspehu.</p>
+    </article>
+
+    <article class="diamond">
+      <h2>4. Ponovno načrtovanje pod zaklepom</h2>
+      <p class="where">app/agentic.py · commit_results</p>
+      <p>Prvi načrt teče v posnetku stanja (snapshot), zunaj zapisa. Embeddings potekajo brez držanja transakcije. Atomični backendi — SQLite in in-memory — nato ponovno načrtujejo znotraj <code>store.atomic()</code>. Če ta drugi pogled najde besedila, ki jih prvi načrt ni označil s ticketom, zanka zanje naredi embedding in načrtuje še enkrat pred objavo. Diff ne more zastarati med »odločil sem se« in »zapisal sem«. Postgres ohrani svoje vedenje pisanja; in-memory testi ne dokazujejo njegove atomičnosti paketov.</p>
+    </article>
+
+    <article class="diamond">
+      <h2>5. Segmenti se spreminjajo po besedilu, ne s prepisom</h2>
+      <p class="where">app/agentic.py · _plan_segments</p>
+      <p>Nova besedila segmentov datoteke se izračunajo, preden se zapiše katera koli vrstica. Shranjeni segmenti, katerih besedilo je izginilo, se izbrišejo. Samo besedila, ki jih datoteka še ni imela, dobijo embedding in se vstavijo. Nespremenjena vrstica obdrži svoj vektor tudi po patchu. Ticket <code>0</code> je pravi ticket — koda preverja <code>description_ticket is not None</code>, ker je prva zahteva v paketu enaka nič in bi se izgubila pri preverjanju resničnosti (truthiness check).</p>
+    </article>
+
+    <article class="diamond">
+      <h2>6. Vsaka sled ima svoj iskalni ključ</h2>
+      <p class="where">app/agentic.py · _commit_segment_texts_for_file</p>
+      <p>Memory datoteka postane en segment na vsebinsko vrstico, po vrstnem redu, z odstranjenimi dvojniki. Poizvedba lahko zadene eno samo dejstvo, datoteka pa se združi okoli njega in dobi oceno po najboljši vrstici. Skill postane en sam segment:</p>
+      <pre><code>name: &lt;kebab-name&gt;
+description: &lt;one line&gt;</code></pre>
+      <p>Telo skilla ostane na datoteki, da ga agent prebere. Pridobivanje sprašuje »ali se ta družina nalog ujema?«, za kar sta namenjena ime in opis. Vrednost <code>track</code> na segmentu je skopirana iz datoteke, da lahko iskanje filtrira s predikatom nad stolpcem. Segmenti se zamenjajo, ko se spremeni njihovo besedilo, zato ta kopija ne zaostaja.</p>
+    </article>
+
+    <article class="diamond">
+      <h2>7. Dehydration ohrani rep</h2>
+      <p class="where">hosts/bridging/dehydrate.py</p>
+      <p>Ostrenje transkripta je mehanski rez, opravljen preden agent zanj porabi kontekstno okno. Memory zavrže razmišljanje, bloke uporabe orodij, binarne vsebine in transportne ovoje ter pusti uporabnikovo prozo. Skill ohrani orodja in prevelike odreže z obeh koncev. Sidrni ključi — <code>path</code>, <code>command</code>, <code>query</code>, <code>url</code> in sorodni — se stisnejo nežneje kot prosti bloki, da ostane potek dela po rezu še vedno najdljiv.</p>
+    </article>
+
+    <article class="diamond">
+      <h2>8. Compaction povzetek je ograja</h2>
+      <p class="where">hosts/bridging/windowing.py</p>
+      <p>Kadar je host starejše obrate že zamenjal s povzetkom, razdelilnik oken da prednost tej meji pred poljubnim bajtnim rezom. Povzetek lahko potuje kot <code>prior_compaction_summary</code> na prvem oknu, znotraj 3072-bajtnega prologa, skupaj z največ kratkim repom prejšnjih sporočil (zbiralnik drži 16, nato bajtna omejitev obreže). Mejni zapis je veljaven JSONL (<code>memu_boundary</code>), tako da datoteka ostane transkript. Job naroča, naj se uporabi za razreševanje referenc in naj se iz njega ne izvleče ničesar. Kratkoročno stiskanje, ki ga opravi host, ostane kratkoročno.</p>
+    </article>
+
+    <article class="diamond">
+      <h2>9. Zrcalo je za branje, run je za pisanje</h2>
+      <p class="where">hosts/bridging/layout.py · pipeline.py</p>
+      <p>En objekt <code>Layout</code> je pogodba o poteh, ki si jo delita prepare in commit. <code>~/.memu/memory</code> in <code>~/.memu/skill</code> sta read-only predpomnilnik, osvežen iz <code>list_all_recall_files</code>. Nepotrjene spremembe živijo pod <code>~/.memu/runs/run-&lt;id&gt;/</code>. Osvežitev zrcala ne more povoziti zagona v teku. Cursorji hosta živijo poleg tega, pod direktorijem stanja hosta. Agent dobi pot do zrcala in pot do zagona kot konkretna niza, zato si poti ne izmišljuje. Pisanje uporablja začasno datoteko v istem direktoriju in <code>os.replace</code>, zato bralec nikoli ne vidi na pol napisane strani.</p>
+    </article>
+
+    <article class="diamond">
+      <h2>10. Prazna memory stran konča recall</h2>
+      <p class="where">hosts/bridging/recall_files.py · app/agentic.py</p>
+      <p>Memory stran, katere telo se po obrezovanju izprazni, je še vedno veljaven commit. Vrstica ostane, tako da sta njena identiteta in opis še vedno na seznamu. Njeni stari vrstični segmenti se odstranijo, ker je nova množica besedil prazna. Mirror writer odstrani markdown datoteko in za sabo ne pusti lupine frontmatterja. Prepare in retrieve uporabljata istega pisalca, zato prazna memory stran ni oglaševana kot pot. Manjkajoča lokalna datoteka sama po sebi ne počisti shrambe: commit pošlje samo datoteke, za katere diff pravi, da so se spremenile.</p>
+    </article>
+
+    <article class="diamond">
+      <h2>11. Cosine zavrne vektorje, ki jih ne more oceniti</h2>
+      <p class="where">vector.py · cosine_topk</p>
+      <p>Razvrščevalnik je neodvisen od shrambe. Zavrže <code>None</code>, prazne vektorje, napačne dimenzije in nekončne vrednosti, vključno z vrsticami, ki se prelijejo ob pretvorbi v float32. Vektor dolžine nič ne more deliti prostora, zato imenovalec nosi <code>1e-9</code>. Top-k uporabi <code>argpartition</code>, kadar je korpus večji od k, nato pa uredi samo zmagovalce. Backendi z vgrajenim indeksom, kot je pgvector, odgovorijo na isto pogodbo s svojo poizvedbo. Backendi brez njega uporabijo grobo silo te funkcije. V obeh primerih neuporabne vrstice nikoli ne vstopijo v razvrščanje.</p>
+    </article>
+
+    <article class="diamond">
+      <h2>12. Zadetek prispe sposoben stati samostojno</h2>
+      <p class="where">hosts/retrieval.py · _shape_for_agent</p>
+      <p>Shramba vrne segmente, datoteke, ki jim ti segmenti pripadajo, in vire. Pot za vstavljanje (inject path) jih združi v zadetke, ki jih agent lahko uporabi brez drugega iskanja: ujemajoče se besedilo, ocena, track, opis, časovni žigi in pot v datotečnem sistemu, kadar je zapis zrcala uspel. ID-ji baze in polja obsega (scope) ostanejo znotraj. Ven gre največ pet zadetkov, tako da hook na vsak obrat ostane poceni. Datoteke, ki so se ujemale brez besedila segmenta, se še vedno prikažejo kot source-only zadetki. Predpona na payloadu pove, da je filtriranje po oceni prag (cutoff) in da nič zadetkov pomeni, da je klic uspel.</p>
+    </article>
+
+    <article class="diamond">
+      <h2>13. Scope je preverjen filter</h2>
+      <p class="where">app/service.py · _normalize_where · database/models.py</p>
+      <p>Komu pripada vrstica, prihaja iz <code>UserConfig.model</code>. Privzeti model ima <code>user_id</code> in <code>agent_id</code>. Ključ v <code>where</code> mora biti eno izmed teh polj, neobvezno s pripono za iskanje, kot je <code>__in</code>. Neznano polje sproži izjemo. Prazne vrednosti so preskočene. Zapisi z obsegom (scoped records) so zgrajeni z združitvijo tega uporabniškega modela z <code>Resource</code>, <code>RecallFile</code> in <code>RecallFileSegment</code>, združitev pa zavrne prekrivajoča se imena polj. Vsak seznam in vsako vektorsko iskanje v treh vratih gre skozi to čiščenje.</p>
+    </article>
+
+    <p class="next">
+      <a href="store.html">Trije zapisi od blizu</a>
+      <a class="ghost" href="lifecycle.html">Nazaj na lifecycle</a>
+    </p>
+  </main>
+  <footer>
+    Predpomnilnik embedding odjemalcev je <span class="path">app/client_pool.py</span>. Profili vedno vključujejo <code>default</code>, in <code>embedding</code> je njegov vzdevek, razen če nastaviš oba.
+  </footer>
+</body>
+</html>
